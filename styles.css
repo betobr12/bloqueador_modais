@@ -1,0 +1,47 @@
+/* Esconde o modal quando o bloqueio está ativo */
+.modal-bloqueado-ext {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+
+/* Botão flutuante (padrão no canto inferior direito) */
+#btn-toggle-modal-ext {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 2147483647;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border: none;
+    border-radius: 999px;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    transition: background-color 0.2s ease, opacity 0.15s ease;
+    opacity: 0.9;
+}
+
+#btn-toggle-modal-ext:hover {
+    opacity: 1;
+}
+
+#btn-toggle-modal-ext.arrastando {
+    cursor: grabbing;
+    opacity: 1;
+}
+
+#btn-toggle-modal-ext.estado-bloqueado {
+    background-color: #dc2626;
+}
+
+#btn-toggle-modal-ext.estado-liberado {
+    background-color: #16a34a;
+}
