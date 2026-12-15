@@ -2,26 +2,101 @@
   const dominioAtual = window.location.hostname;
   let modaisLiberados = false;
   const modaisCapturados = new Set();
+  const rechecagensPendentes = new WeakSet();
   let botaoToggle = null;
 
+  function obterEstiloSeguro(el) {
+    try {
+      return window.getComputedStyle(el);
+    } catch {
+      return null;
+    }
+  }
+
   function estaVisivel(el) {
-    const style = window.getComputedStyle(el);
+    if (!el || !el.isConnected) return false;
+
+    const style = obterEstiloSeguro(el);
+    if (!style) return false;
+
     if (
       style.display === "none" ||
       style.visibility === "hidden" ||
-      parseFloat(style.opacity) === 0
+      el.hidden ||
+      el.getAttribute("aria-hidden") === "true"
     ) {
       return false;
     }
+
     const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    if (rect.width === 0 || rect.height === 0) return false;
+
+    if (parseFloat(style.opacity) === 0) {
+      if (!rechecagensPendentes.has(el)) {
+        rechecagensPendentes.add(el);
+        setTimeout(() => {
+          rechecagensPendentes.delete(el);
+          verificarEInterceptar(el);
+        }, 250);
+      }
+      return false;
+    }
+
+    return true;
+  }
+
+  function ehBarraDeNavegacao(el, rect) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "header" || tag === "nav" || tag === "footer") return true;
+
+    return (
+      rect.top <= 10 &&
+      rect.width >= window.innerWidth * 0.85 &&
+      rect.height <= 150
+    );
+  }
+
+  function ehCandidatoEstrutural(el, tag) {
+    if (tag === "iframe") return true;
+
+    // Modais de frameworks (React/AliExpress) geralmente são montados direto no body
+    const pai = el.parentElement;
+    if (pai === document.body || pai === document.documentElement) return true;
+    if (pai && pai.parentElement === document.body) return true;
+
+    const inlineStyle = (el.getAttribute("style") || "").toLowerCase();
+    return inlineStyle.includes("fixed") || inlineStyle.includes("z-index");
   }
 
   function ehModal(el) {
-    if (!(el instanceof HTMLElement)) return false;
-    if (el.id === "btn-toggle-modal-ext") return false;
+    if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+
+    const idAttr = (el.getAttribute("id") || "").toLowerCase();
+    if (
+      idAttr === "btn-toggle-modal-ext" ||
+      idAttr === "root" ||
+      idAttr === "app" ||
+      idAttr === "__next"
+    ) {
+      return false;
+    }
 
     const tag = el.tagName.toLowerCase();
+    if (
+      [
+        "html",
+        "body",
+        "head",
+        "script",
+        "style",
+        "link",
+        "meta",
+        "main",
+      ].includes(tag)
+    ) {
+      return false;
+    }
+
     const role = el.getAttribute("role");
     const ariaModal = el.getAttribute("aria-modal");
 
@@ -34,23 +109,44 @@
       return true;
     }
 
-    const className =
-      typeof el.className === "string" ? el.className.toLowerCase() : "";
-    const idName = (el.id || "").toLowerCase();
-    const pareceModal =
-      className.includes("modal") ||
-      className.includes("popup") ||
-      className.includes("dialog") ||
-      idName.includes("modal") ||
-      idName.includes("popup");
+    const className = (el.getAttribute("class") || "").toLowerCase();
+    const dataSpm = (el.getAttribute("data-spm") || "").toLowerCase();
+    const identificador = `${className} ${idAttr} ${dataSpm}`;
 
-    if (pareceModal) {
-      const style = window.getComputedStyle(el);
-      const zIndex = parseInt(style.zIndex, 10) || 0;
-      if (
-        (style.position === "fixed" || style.position === "absolute") &&
-        zIndex > 10
-      ) {
+    const palavrasChave = [
+      "modal",
+      "popup",
+      "dialog",
+      "poplayer",
+      "overlay",
+      "lightbox",
+      "interstitial",
+    ];
+
+    const temPalavraChave = palavrasChave.some((palavra) =>
+      identificador.includes(palavra),
+    );
+
+    if (!temPalavraChave && !ehCandidatoEstrutural(el, tag)) {
+      return false;
+    }
+
+    const style = obterEstiloSeguro(el);
+    if (!style) return false;
+
+    const zIndex = parseInt(style.zIndex, 10) || 0;
+    const isFixedOuAbsolute =
+      style.position === "fixed" || style.position === "absolute";
+
+    if (temPalavraChave && isFixedOuAbsolute && zIndex > 10) {
+      return true;
+    }
+
+    if (style.position === "fixed" && zIndex >= 500) {
+      const rect = el.getBoundingClientRect();
+      if (ehBarraDeNavegacao(el, rect)) return false;
+
+      if (rect.width > 240 && rect.height > 180) {
         return true;
       }
     }
@@ -59,7 +155,14 @@
   }
 
   function destravarScroll() {
-    if (document.body) document.body.style.overflow = "";
+    if (document.body) {
+      document.body.style.overflow = "";
+      document.body.classList.remove(
+        "overflow-hidden",
+        "modal-open",
+        "no-scroll",
+      );
+    }
     document.documentElement.style.overflow = "";
   }
 
@@ -80,7 +183,9 @@
   }
 
   function salvarConfigSite(liberado) {
+    if (!chrome?.runtime?.id) return;
     chrome.storage.local.get(["configPorSite"], (result) => {
+      if (chrome.runtime.lastError) return;
       const configPorSite = result.configPorSite || {};
       configPorSite[dominioAtual] = liberado;
       chrome.storage.local.set({ configPorSite });
@@ -172,9 +277,11 @@
 
       if (arrastou) {
         const rect = btn.getBoundingClientRect();
-        chrome.storage.local.set({
-          btnPosicao: { left: rect.left, top: rect.top },
-        });
+        if (chrome?.runtime?.id) {
+          chrome.storage.local.set({
+            btnPosicao: { left: rect.left, top: rect.top },
+          });
+        }
 
         btn.dataset.ignorarProximoClique = "true";
         setTimeout(() => {
@@ -203,15 +310,17 @@
     atualizarBotao();
     configurarArrasto(botaoToggle);
 
-    chrome.storage.local.get(["btnPosicao"], (result) => {
-      if (result.btnPosicao) {
-        aplicarPosicao(result.btnPosicao.left, result.btnPosicao.top);
-      }
-    });
+    if (chrome?.runtime?.id) {
+      chrome.storage.local.get(["btnPosicao"], (result) => {
+        if (!chrome.runtime.lastError && result?.btnPosicao) {
+          aplicarPosicao(result.btnPosicao.left, result.btnPosicao.top);
+        }
+      });
+    }
   }
 
   function verificarEInterceptar(el) {
-    if (!(el instanceof HTMLElement)) return;
+    if (!(el instanceof HTMLElement) || !el.isConnected) return;
     if (!ehModal(el)) return;
 
     if (modaisLiberados) {
@@ -232,22 +341,47 @@
     }
   }
 
-  // Carrega a preferência salva para este domínio o mais cedo possível
-  chrome.storage.local.get(["configPorSite"], (result) => {
-    const configPorSite = result.configPorSite || {};
-    if (typeof configPorSite[dominioAtual] === "boolean") {
-      modaisLiberados = configPorSite[dominioAtual];
-      aplicarEstadoNosModais();
-    }
-  });
+  function varrerPagina() {
+    document
+      .querySelectorAll("div, section, aside, dialog, iframe")
+      .forEach(verificarEInterceptar);
+  }
+
+  if (chrome?.runtime?.id) {
+    chrome.storage.local.get(["configPorSite"], (result) => {
+      if (chrome.runtime.lastError) return;
+      const configPorSite = result?.configPorSite || {};
+      if (typeof configPorSite[dominioAtual] === "boolean") {
+        modaisLiberados = configPorSite[dominioAtual];
+        aplicarEstadoNosModais();
+      }
+    });
+  }
 
   if (document.body) {
     criarBotaoFlutuante();
+    varrerPagina();
   } else {
-    window.addEventListener("DOMContentLoaded", criarBotaoFlutuante, {
-      once: true,
-    });
+    window.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        criarBotaoFlutuante();
+        varrerPagina();
+      },
+      { once: true },
+    );
   }
+
+  document.addEventListener(
+    "animationstart",
+    (e) => verificarEInterceptar(e.target),
+    true,
+  );
+  document.addEventListener(
+    "transitionend",
+    (e) => verificarEInterceptar(e.target),
+    true,
+  );
 
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
@@ -256,9 +390,7 @@
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           verificarEInterceptar(node);
           node
-            .querySelectorAll(
-              'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]',
-            )
+            .querySelectorAll("div, section, aside, dialog, iframe")
             .forEach(verificarEInterceptar);
         }
       } else if (mutation.type === "attributes") {
